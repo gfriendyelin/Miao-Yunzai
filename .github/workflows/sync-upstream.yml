@@ -35,7 +35,7 @@ jobs:
         shell: bash
         env:
           UPSTREAM_URL: https://github.com/yoimiya-kokomi/Miao-Yunzai.git
-          GENSIN_URL: https://github.com/kissnavel/genshin.git
+          GENSIN_URL: https://github.com/gfriendyelin/genshin.git
           TARGET_BRANCH: master
         run: |
           set -Eeuo pipefail
