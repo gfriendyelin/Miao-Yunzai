@@ -340,7 +340,7 @@ export class autoExchange extends plugin {
     try {
       let fields = await redis.zRangeByScore(TASK_DUE_KEY, '-inf', '+inf')
       if (!fields.length) return 0
-      let raws = await redis.hmget(TASK_HASH_KEY, ...fields)
+      let raws = await redis.hmGet(TASK_HASH_KEY, fields)
       for (let raw of raws) {
         if (!raw) continue
         let task
@@ -383,7 +383,7 @@ export class autoExchange extends plugin {
   async hasActiveQueueTasks () {
     let allActive = await redis.zRangeByScore(TASK_DUE_KEY, '-inf', '+inf')
     if (!allActive.length) return false
-    let raws = await redis.hmget(TASK_HASH_KEY, ...allActive)
+    let raws = await redis.hmGet(TASK_HASH_KEY, allActive)
     return raws.some(raw => {
       if (!raw) return false
       try {
@@ -721,7 +721,7 @@ export class autoExchange extends plugin {
 
   async getTask (game, uid, code) {
     try {
-      let raw = await redis.hget(TASK_HASH_KEY, this.taskField(game, uid, code))
+      let raw = await redis.hGet(TASK_HASH_KEY, this.taskField(game, uid, code))
       return raw ? JSON.parse(raw) : null
     } catch (error) {
       logger.warn(`[自动兑换码] 读取兑换任务失败：${error?.message || error}`)
@@ -733,7 +733,7 @@ export class autoExchange extends plugin {
   async getDueTasks () {
     let fields = await redis.zRangeByScore(TASK_DUE_KEY, '-inf', Date.now())
     if (!fields.length) return []
-    let raws = await redis.hmget(TASK_HASH_KEY, ...fields)
+    let raws = await redis.hmGet(TASK_HASH_KEY, fields)
     let tasks = []
     for (let raw of raws) {
       if (!raw) continue
@@ -753,7 +753,7 @@ export class autoExchange extends plugin {
   async saveTask (task, dueAt = 0) {
     let field = this.taskField(task.game, task.uid, task.code)
     task.updatedAt = Date.now()
-    await redis.hset(TASK_HASH_KEY, field, JSON.stringify(task))
+    await redis.hSet(TASK_HASH_KEY, field, JSON.stringify(task))
     await redis.zAdd(TASK_DUE_KEY, { score: Number(dueAt), value: field })
     await redis.expire(TASK_HASH_KEY, TASK_TTL)
     await redis.expire(TASK_DUE_KEY, TASK_TTL)
@@ -761,7 +761,7 @@ export class autoExchange extends plugin {
 
   async removeTask (task) {
     let field = this.taskField(task.game, task.uid, task.code)
-    await redis.hdel(TASK_HASH_KEY, field)
+    await redis.hDel(TASK_HASH_KEY, field)
     await redis.zRem(TASK_DUE_KEY, field)
   }
 
@@ -1410,8 +1410,8 @@ export class autoExchange extends plugin {
           await redis.set(key, ckHash)
           continue
         }
-        let fields = await redis.zrangebyscore(TASK_DUE_KEY, '-inf', '+inf')
-        let raws = fields.length ? await redis.hmget(TASK_HASH_KEY, ...fields) : []
+        let fields = await redis.zRangeByScore(TASK_DUE_KEY, '-inf', '+inf')
+        let raws = fields.length ? await redis.hmGet(TASK_HASH_KEY, fields) : []
         for (let raw of raws) {
           if (!raw) continue
           let task
@@ -1445,16 +1445,16 @@ export class autoExchange extends plugin {
   async cancelTasksForRemovedUids (game, uidList) {
     let alive = new Set(uidList.map(String))
     try {
-      let fields = await redis.zrangebyscore(TASK_DUE_KEY, '-inf', '+inf')
+      let fields = await redis.zRangeByScore(TASK_DUE_KEY, '-inf', '+inf')
       if (!fields.length) return
-      let raws = await redis.hmget(TASK_HASH_KEY, ...fields)
+      let raws = await redis.hmGet(TASK_HASH_KEY, fields)
       for (let i = 0; i < fields.length; i++) {
         if (!raws[i]) continue
         let task
         try { task = JSON.parse(raws[i]) } catch (error) { continue }
         if (task.game !== game || alive.has(String(task.uid))) continue
-        await redis.hdel(TASK_HASH_KEY, fields[i])
-        await redis.zrem(TASK_DUE_KEY, fields[i])
+        await redis.hDel(TASK_HASH_KEY, fields[i])
+        await redis.zRem(TASK_DUE_KEY, fields[i])
         await redis.del(`genshin:autoExchange:ck:${game}:${task.uid}`)
       }
     } catch (error) {
@@ -1465,16 +1465,16 @@ export class autoExchange extends plugin {
   async cancelTasksForUids (game, uids) {
     for (let uid of uids) {
       try {
-        let fields = await redis.zrangebyscore(TASK_DUE_KEY, '-inf', '+inf')
+        let fields = await redis.zRangeByScore(TASK_DUE_KEY, '-inf', '+inf')
         if (!fields.length) continue
-        let raws = await redis.hmget(TASK_HASH_KEY, ...fields)
+        let raws = await redis.hmGet(TASK_HASH_KEY, fields)
         for (let i = 0; i < fields.length; i++) {
           if (!raws[i]) continue
           let task
           try { task = JSON.parse(raws[i]) } catch (error) { continue }
           if (task.game === game && String(task.uid) === String(uid)) {
-            await redis.hdel(TASK_HASH_KEY, fields[i])
-            await redis.zrem(TASK_DUE_KEY, fields[i])
+            await redis.hDel(TASK_HASH_KEY, fields[i])
+            await redis.zRem(TASK_DUE_KEY, fields[i])
           }
         }
       } catch (error) {
