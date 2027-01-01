@@ -5,6 +5,7 @@ import { menuStore } from './model/menu/store.js'
 import { MenuError } from './model/menu/settings.js'
 import _ from 'lodash'
 import { exchangeLimits, exchangeLimitValue, exchangePolicy } from './model/AutoExchangePolicy.js'
+import { bbsCount, bbsForumIds, bbsSettings, forumOptions, oldSwitches } from './model/BbsSettings.js'
 
 function exchangeLimitSchemas () {
   return Object.entries(exchangeLimits).map(([key, { label, help, defaultValue, min, max }]) => {
@@ -494,6 +495,21 @@ export function supportGuoba() {
           component: 'Switch',
         },
         {
+          field: 'config.bbsForums', label: '社区签到板块', component: 'Select',
+          componentProps: { mode: 'multiple', options: forumOptions, allowClear: true, placeholder: '不打卡' },
+          bottomHelpMessage: '手动和自动签到都只签所选板块。默认全选，清空后不打卡。'
+        },
+        {
+          field: 'config.bbsBrowseCount', label: '每板块浏览帖数', component: 'InputNumber', required: true,
+          componentProps: { min: 0, max: 2, precision: 0 },
+          bottomHelpMessage: '默认 2 帖。填 0 仅打卡，不浏览也不点赞。'
+        },
+        {
+          field: 'config.bbsVoteCount', label: '每帖点赞次数', component: 'InputNumber', required: true,
+          componentProps: { min: 0, max: 5, precision: 0 },
+          bottomHelpMessage: '仅对浏览成功的帖子执行，默认 5 次，填 0 不点赞。'
+        },
+        {
           field: 'config.bbsSignTime',
           label: '社区签到cron',
           bottomHelpMessage: '社区自动签到定时表达式，不会写可以百度"cron定时表达式"',
@@ -794,6 +810,7 @@ export function supportGuoba() {
             autoExchangeNotifyFailure: true, autoExchangeDebug: false,
             autoExchangeMaxAttempts: 3, autoExchangeRetryIntervals: '5,10',
             ...config,
+            ...bbsSettings(config),
             autoExchangeInterval: Math.max(6000, Number(config.autoExchangeInterval) || 6000)
           },
           menu: menuStore.form(),
@@ -818,6 +835,17 @@ export function supportGuoba() {
         if (menu.reset === 'all') fields.set('config.menuTheme', 'sigewinne')
         const theme = fields.get('config.menuTheme')
         if (fields.has('config.menuTheme') && !['sigewinne', 'klee', '希格雯', '可莉'].includes(theme)) return Result.error('请选择有效的菜单背景')
+        if (fields.has('config.bbsForums')) {
+          const ids = bbsForumIds(fields.get('config.bbsForums'))
+          if (!ids) return Result.error('社区签到板块无效')
+          fields.set('config.bbsForums', ids)
+        }
+        for (const [key, max, label] of [['config.bbsBrowseCount', 2, '浏览帖数'], ['config.bbsVoteCount', 5, '点赞次数']]) {
+          if (!fields.has(key)) continue
+          const value = bbsCount(fields.get(key), max)
+          if (value === undefined) return Result.error(`${label}应为 0～${max} 的整数`)
+          fields.set(key, value)
+        }
         // 全部校验通过后才能保存；防止一张表中前几项已经落盘，后面的退避参数才报错。
         for (const [key, spec] of Object.entries(exchangeLimits)) {
           const name = `config.${key}`
@@ -837,7 +865,9 @@ export function supportGuoba() {
           const [group, field] = key.split('.')
           if (group === 'config' && saveExtra(field, value)) continue
           const config = Cfg.getConfig(group)
-          if (_.isEqual(config[field], value)) continue
+          // 仅在保存对应设置时解除旧开关的覆盖，避免重新选中后仍不生效。
+          if (group === 'config' && Object.hasOwn(oldSwitches, field) && config[oldSwitches[field]] === false) delete config[oldSwitches[field]]
+          else if (_.isEqual(config[field], value)) continue
           config[field] = value
           Cfg.setConfig(group, config)
         }

@@ -4,15 +4,13 @@ import MysApi from './mys/mysApi.js'
 import base from './base.js'
 import Data from "./Data.js"
 import Cfg from './Cfg.js'
+import { bbsSettings } from './BbsSettings.js'
 import { trackGeetest } from './GeetestStats.js'
 import { sendSignTaskNotice } from './SignTaskNotice.js'
 import moment from 'moment'
 import _ from 'lodash'
 import puppeteer from '../../../lib/puppeteer/puppeteer.js'
 
-const POSTS_PER_FORUM = 2
-const VOTES_PER_POST = 5
-const VOTES_PER_FORUM = POSTS_PER_FORUM * VOTES_PER_POST
 const isSuccess = res => res?.retcode === 0 || res?.retcode === '0'
 // 同一通行证的单板块和全部签到共用记录，按北京时间零点换日。
 const pendingForums = new Map()
@@ -62,7 +60,11 @@ export default class BBsSign extends base {
     constructor(e) {
         super(e)
         this.model = 'BBsSign'
-        this.ForumData = Data.readJSON(`${Cfg.file}`, "mys")
+        const { bbsForums, bbsBrowseCount, bbsVoteCount } = bbsSettings(this.set)
+        this.ForumData = Data.readJSON(`${Cfg.file}`, "mys").filter(f => bbsForums.includes(String(f.signId)))
+        this.postsPerForum = bbsBrowseCount
+        this.votesPerPost = bbsVoteCount
+        this.voteTarget = bbsBrowseCount * bbsVoteCount
         this.button = segment.button([
             { text: '#扫码登录', callback: '#扫码登录' }
         ])
@@ -85,7 +87,11 @@ export default class BBsSign extends base {
         }
 
         const data = BbsSign.getDataList(name || '全部')
-        const scope = data.length === 1 ? data[0].name : '全部板块'
+        if (!data.length) {
+            e.reply('该社区板块未开启或未选择签到板块', false, { at: true })
+            return false
+        }
+        const scope = data.map(f => f.name).join('、')
         e.reply(`\n开始社区签到：${scope}（${ltuids.length} 个账号）`, false, { at: true, recallMsg: BbsSign.set.recall })
         const list = []
         for (const i of ltuids) {
@@ -120,7 +126,7 @@ export default class BBsSign extends base {
     // 每个板块只给浏览成功的不同帖子点赞；列表重复时不重复计数。
     async interact(mysApi, forum, row, seen) {
         const posts = new Map()
-        for (let attempt = 0; attempt < 3 && posts.size < POSTS_PER_FORUM; attempt++) {
+        for (let attempt = 0; attempt < 3 && posts.size < this.postsPerForum; attempt++) {
             await common.sleep(1000)
             const res = await mysApi.getData('bbsPostList', forum)
             if (res?.retcode == -100) return -100
@@ -132,7 +138,7 @@ export default class BBsSign extends base {
         }
         if (!posts.size) row.note = '未获取到可用帖子'
         for (const [key, postId] of posts) {
-            if (row.detail >= POSTS_PER_FORUM) break
+            if (row.detail >= this.postsPerForum) break
             seen.add(key)
             const data = { postId, headers: { 'x-rpc-device_fp': this.device_fp } }
             await common.sleep(1000)
@@ -141,7 +147,7 @@ export default class BBsSign extends base {
             if (res?.retcode == -100) return -100
             if (!isSuccess(res)) continue
             row.detail++
-            for (let i = 0; i < VOTES_PER_POST; i++) {
+            for (let i = 0; i < this.votesPerPost; i++) {
                 await common.sleep(1000)
                 res = await mysApi.getData('bbsVotePost', data)
                 if (res?.retcode == 1034) res = await this.bbsGeetest(mysApi, forum, 'bbsVotePost', data)
@@ -198,7 +204,7 @@ export default class BBsSign extends base {
             row.statusText = '签到请求异常'
             return row
         }
-        if (row.status === 'failed') return row
+        if (row.status === 'failed' || !this.postsPerForum) return row
         try {
             if (await this.interact(mysApi, forum, row, seen) === -100) row.invalid = true
         } catch {
@@ -258,14 +264,18 @@ export default class BBsSign extends base {
         const remainingPoints = points?.can_get_points ?? '--'
         const message = [
             `通行证 ID：${sk.stuid} · ${statusText}`, progress,
-            ...forums.map(row => `${row.name}：${row.statusText}｜浏览 ${row.detail}｜点赞 ${row.vote}/${VOTES_PER_FORUM}${row.note ? '（' + row.note + '）' : ''}`),
+            ...forums.map(row => `${row.name}：${row.statusText}｜浏览 ${row.detail}｜点赞 ${row.vote}/${this.voteTarget}${row.note ? '（' + row.note + '）' : ''}`),
             error, `当前米游币：${totalPoints}｜今日剩余可获取：${remainingPoints}`
         ].filter(Boolean).join('\n')
-        return { message, retcode, statusText, progress, forums, error, totalPoints, remainingPoints, voteTarget: VOTES_PER_FORUM }
+        return { message, retcode, statusText, progress, forums, error, totalPoints, remainingPoints, voteTarget: this.voteTarget }
     }
 
     async bbsTask(manual) {
         if (!this.set.AutobbsSign && !manual) return
+        if (!this.ForumData.length) {
+            if (manual) await this.send(true, '未选择社区签到板块')
+            return
+        }
 
         if (signing) {
             if (manual) await this.send(true, '社区签到任务进行中，完成前请勿重复执行')
@@ -292,7 +302,7 @@ export default class BBsSign extends base {
         const tips = ['【开始社区签到任务】']
         const data = this.ForumData
         const batchSize = this.set.ddos ? Math.max(1, Math.floor(Number(this.set.ddostime)) || 1) : 1
-        const time = Math.ceil(ltuids.length / batchSize) * data.length * (3 + POSTS_PER_FORUM + VOTES_PER_FORUM)
+        const time = Math.ceil(ltuids.length / batchSize) * data.length * (3 + this.postsPerForum + this.voteTarget)
         if (this.white.bbsQQ.length > 0 || this.white.Group.length > 0)
             tips.push(`\n仅签到白名单内的国服账号`)
         else
@@ -454,12 +464,7 @@ export default class BBsSign extends base {
     }
 
     getDataList(name) {
-        let otherName = _.map(this.ForumData, 'otherName')
-        for (let [index, item] of Object.entries(otherName)) {
-            if (item?.includes(name)) {
-                return [this.ForumData[index]]
-            }
-        }
-        return this.ForumData
+        if (name === '全部') return this.ForumData
+        return this.ForumData.filter(f => f.name === name || f.otherName?.includes(name))
     }
 }
